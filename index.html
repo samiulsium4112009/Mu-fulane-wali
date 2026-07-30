@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Instant Share (No Account Required)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; min-height: 100vh; padding: 1rem; }
+    .card { background: #1e293b; padding: 2rem; border-radius: 12px; width: 100%; max-width: 500px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
+    h2 { margin-bottom: 1rem; color: #38bdf8; text-align: center; }
+    .room-box { display: flex; gap: 8px; margin-bottom: 1.5rem; }
+    input, button { padding: 10px 14px; border-radius: 6px; border: none; font-size: 14px; }
+    input[type="text"] { flex: 1; background: #334155; color: #fff; border: 1px solid #475569; }
+    button { background: #0284c7; color: white; cursor: pointer; transition: 0.2s; font-weight: 600; }
+    button:hover { background: #0369a1; }
+    .inputs { display: flex; flex-direction: column; gap: 1rem; }
+    .feed { margin-top: 1.5rem; max-height: 250px; overflow-y: auto; background: #0f172a; padding: 10px; border-radius: 8px; border: 1px solid #334155; }
+    .msg { margin-bottom: 10px; padding: 8px; background: #1e293b; border-radius: 6px; }
+    img { max-width: 100%; border-radius: 6px; }
+    audio { width: 100%; margin-top: 5px; }
+  </style>
+</head>
+<body>
+
+<div class="card">
+  <h2>⚡ Quick Drop</h2>
+  <div class="room-box">
+    <input type="text" id="roomId" placeholder="Enter Room Code (e.g. 1234)">
+    <button onclick="joinRoom()">Join</button>
+  </div>
+
+  <div id="controls" class="inputs" style="display: none;">
+    <!-- Text -->
+    <div style="display:flex; gap:6px;">
+      <input type="text" id="txtInput" placeholder="Type text message...">
+      <button onclick="sendText()">Send</button>
+    </div>
+
+    <!-- Image -->
+    <div>
+      <label style="font-size:12px; color:#94a3b8;">Send Image:</label>
+      <input type="file" id="imgInput" accept="image/*" onchange="sendImage()" style="display:block; margin-top:4px; color:#94a3b8;">
+    </div>
+
+    <!-- Voice Note -->
+    <div>
+      <button id="recBtn" onclick="toggleRecord()" style="background:#ef4444; width:100%;">🎙️ Hold/Click to Record Voice</button>
+    </div>
+  </div>
+
+  <div class="feed" id="feed">
+    <p style="color:#64748b; font-size:13px; text-align:center;">Join a room to start receiving content.</p>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
+  let currentRoom = null;
+  let mediaRecorder = null;
+  let audioChunks = [];
+
+  function joinRoom() {
+    currentRoom = document.getElementById('roomId').value.trim();
+    if (!currentRoom) return alert('Enter a room code');
+    socket.emit('join-room', currentRoom);
+    document.getElementById('controls').style.display = 'flex';
+    document.getElementById('feed').innerHTML = `<p style="color:#22c55e;">Connected to room: <b>${currentRoom}</b></p>`;
+  }
+
+  // Receive payloads from User B / User A
+  socket.on('receive-payload', (data) => {
+    const feed = document.getElementById('feed');
+    const msg = document.createElement('div');
+    msg.className = 'msg';
+
+    if (data.type === 'text') {
+      msg.textContent = `📝 Text: ${data.value}`;
+    } else if (data.type === 'image') {
+      msg.innerHTML = `🖼️ Image:<br><img src="${data.value}">`;
+    } else if (data.type === 'voice') {
+      msg.innerHTML = `🎙️ Voice Note:<br><audio controls src="${data.value}"></audio>`;
+    }
+    feed.prepend(msg);
+  });
+
+  // Send Text
+  function sendText() {
+    const input = document.getElementById('txtInput');
+    if (!input.value) return;
+    socket.emit('send-payload', { roomId: currentRoom, data: { type: 'text', value: input.value } });
+    input.value = '';
+  }
+
+  // Send Image
+  function sendImage() {
+    const file = document.getElementById('imgInput').files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      socket.emit('send-payload', { roomId: currentRoom, data: { type: 'image', value: reader.result } });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // Record & Send Voice
+  async function toggleRecord() {
+    const btn = document.getElementById('recBtn');
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorder = new MediaRecorder(stream);
+      audioChunks = [];
+      
+      mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(audioChunks, { type: 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          socket.emit('send-payload', { roomId: currentRoom, data: { type: 'voice', value: reader.result } });
+        };
+        reader.readAsDataURL(blob);
+      };
+      
+      mediaRecorder.start();
+      btn.textContent = '🛑 Recording... Click to Send';
+      btn.style.background = '#dc2626';
+    } else {
+      mediaRecorder.stop();
+      btn.textContent = '🎙️ Hold/Click to Record Voice';
+      btn.style.background = '#ef4444';
+    }
+  }
+</script>
+</body>
+</html>
